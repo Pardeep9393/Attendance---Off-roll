@@ -52,17 +52,26 @@ const ini=n=>(n||"?").split(" ").map(x=>x[0]).slice(0,2).join("").toUpperCase();
 function iso(s){s=String(s).trim();let m=/^(\d{1,2})[ -]([A-Za-z]{3})[a-z]*[ -](\d{4})/.exec(s);if(m)return m[3]+"-"+String(MON[m[2].toLowerCase()]+1).padStart(2,"0")+"-"+m[1].padStart(2,"0");
  m=/^(\d{4})-(\d{2})-(\d{2})/.exec(s);if(m)return m[0];m=/^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(s);return m?m[3]+"-"+m[2].padStart(2,"0")+"-"+m[1].padStart(2,"0"):s}
 const fd=d=>{const[y,m,x]=d.split("-");return x+" "+Object.keys(MON)[+m-1].replace(/^./,c=>c.toUpperCase())}
-function norm(r){const g=k=>{const key=Object.keys(r).find(x=>x.replace(/[^a-z]/gi,"").toLowerCase()===k);return key?r[key]:""};
- const code=String(g("empcode")).trim();if(!code)return null;
- const li=g("login"),lo=g("logout"),a=String(g("attendance")).trim().toUpperCase();let h=mins(g("workinghrs")),s;
- if(miss(li)&&miss(lo))s=a==="WO"?"W":a==="HDY"?"H":"A";
+const AL={code:["empcode","employeecode","empid","employeeid","ecode","code","emplcode","staffid","id"],name:["empname","employeename","name","employee","staffname"],date:["date","attendancedate","attdate","day","punchdate"],li:["login","intime","in","punchin","checkin","firstin","timein","firstpunch"],lo:["logout","outtime","out","punchout","checkout","lastout","timeout","lastpunch"],hrs:["workinghrs","workinghours","totalhours","totalhrs","workhrs","hours","hrs","duration","totalworkinghours"],att:["attendance","status","attstatus"],sh:["shift","shiftname"],w:["consultantname","contractor","vendor","agency","consultant"]};
+const key=x=>String(x).replace(/[^a-z]/gi,"").toLowerCase();
+function tm(v){v=String(v??"").trim();const m=/^(\d{1,2}):(\d{2})(?::\d{2})?\s*([ap]m)?$/i.exec(v);if(!m)return v;let h=+m[1];if(m[3]){const p=m[3].toLowerCase()==="pm";if(p&&h<12)h+=12;if(!p&&h===12)h=0}return String(h).padStart(2,"0")+":"+m[2]}
+function norm(r,map){const g=k=>map[k]!=null?r[map[k]]:"";
+ const code=String(g("code")).trim();if(!code||!g("date"))return null;
+ const li=tm(g("li")),lo=tm(g("lo")),a=String(g("att")).trim().toUpperCase();let h=mins(tm(g("hrs"))),s;
+ if(miss(li)&&miss(lo))s=a==="WO"||a.startsWith("WEEK")?"W":a==="HDY"||a.startsWith("HOLI")?"H":"A";
  else if(miss(li)||miss(lo))s="M";
  else{if(h==null){let d=mins(lo)-mins(li);if(d<0)d+=1440;h=d}s=h<540?"S":"P"}
- return{c:code,n:String(g("empname")).trim(),d:iso(g("date")),i:miss(li)?"":String(li).slice(0,5),o:miss(lo)?"":String(lo).slice(0,5),h,s,sh:g("shift"),w:g("consultantname")}}
-function upload(file){if(!file)return;const fr=new FileReader();fr.onload=e=>{try{const wb=XLSX.read(new Uint8Array(e.target.result),{type:"array"});
- const n=XLSX.utils.sheet_to_json(wb.Sheets[wb.SheetNames[0]],{raw:false,defval:""}).map(norm).filter(Boolean);
- if(!n.length)return alert("No valid rows. 'Emp. Code' column required.");
- rows=n;sv("emz_rows",rows);f.date="";tab="dash";render();alert(n.length+" rows loaded")}catch(x){alert("File error: "+x.message)}};fr.readAsArrayBuffer(file)}
+ return{c:code,n:String(g("name")).trim(),d:iso(g("date")),i:miss(li)?"":li.slice(0,5),o:miss(lo)?"":lo.slice(0,5),h,s,sh:g("sh"),w:g("w")}}
+function parseSheet(ws){for(const k in ws){const c=ws[k];if(k[0]==="!"||!c||c.t!=="n")continue;const z=typeof c.z==="number"?XLSX.SSF._table[c.z]:c.z;if((z&&/y/i.test(z)&&/d/i.test(z)&&XLSX.SSF.is_date(z))||(!z&&/^\d{1,2}[\/-]\d{1,2}[\/-]\d{2,4}$/.test(c.w||""))){c.z="yyyy-mm-dd";delete c.w}}
+ const A=XLSX.utils.sheet_to_json(ws,{header:1,raw:false,defval:"",dateNF:"yyyy-mm-dd"});
+ for(let i=0;i<Math.min(A.length,15);i++){const hk=A[i].map(key),map={};
+  for(const f in AL){const j=hk.findIndex(x=>AL[f].includes(x));if(j>=0)map[f]=j}
+  if(map.code!=null&&map.date!=null)return A.slice(i+1).map(r=>norm(r,map)).filter(Boolean)}
+ return[]}
+function upload(file){if(!file)return;const fr=new FileReader();fr.onload=e=>{try{const wb=XLSX.read(new Uint8Array(e.target.result),{type:"array",codepage:65001});
+ let n=[];wb.SheetNames.forEach(sn=>{n=n.concat(parseSheet(wb.Sheets[sn]))});
+ if(!n.length)return alert("Is file me valid attendance data nahi mila. Columns chahiye: Emp. Code, Date, Login, Logout (Working Hrs, Attendance optional).");
+ rows=n;sv("emz_rows",rows);f.date="";tab="dash";render();alert(n.length+" rows loaded from "+file.name)}catch(x){alert("File error: "+x.message)}};fr.readAsArrayBuffer(file)}
 function login(){const id=$("#u").value.trim(),p=$("#p").value;
  if(id.toLowerCase()===ADMIN.id&&p===ADMIN.pw){sess={role:"admin",id:"admin",name:"Admin"};tab="dash";return render()}
  const e=rows.find(r=>r.c.toLowerCase()===id.toLowerCase());
@@ -88,7 +97,7 @@ function table(list){return`<div class="tw"><table><tr><th>Employee</th><th>Shif
 function dateSel(dates){return`<select onchange="f.date=this.value;render()">${dates.map(d=>`<option value="${d}" ${d===f.date?"selected":""}>${fd(d)} ${d.slice(0,4)}</option>`).join("")}</select>`}
 function adminView(){const dates=[...new Set(rows.map(r=>r.d))].sort();if(!f.date||!dates.includes(f.date))f.date=dates[dates.length-1];
  const day=rows.filter(r=>r.d===f.date),q=f.q.toLowerCase(),qm=r=>!q||r.n.toLowerCase().includes(q)||r.c.toLowerCase().includes(q);
- if(tab==="upload"||!rows.length)return`<div class="card"><h3>Upload attendance file</h3><div class="up"><p>Excel (.xlsx / .xls) ya CSV select karein</p><input type="file" accept=".xlsx,.xls,.csv" onchange="upload(this.files[0])"><p class="mu">${rows.length?rows.length+" rows loaded · "+fd(dates[0])+" to "+fd(dates[dates.length-1]):"Abhi koi data nahi hai"}</p></div><p class="mu">Required columns: Emp. Code, Emp. Name, Date, Login, Logout, Working Hrs, Attendance</p></div>`;
+ if(tab==="upload"||!rows.length)return`<div class="card"><h3>Upload attendance file</h3><div class="up" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files[0])"><p>Koi bhi Excel ya CSV file (kisi bhi naam se) select karein ya yahan drop karein</p><input type="file" id="fi" onchange="upload(this.files[0]);this.value=''"><p class="mu">${rows.length?rows.length+" rows loaded · "+fd(dates[0])+" to "+fd(dates[dates.length-1]):"Abhi koi data nahi hai"}</p></div><p class="mu">Required columns: Emp. Code, Emp. Name, Date, Login, Logout, Working Hrs, Attendance</p></div>`;
  if(tab==="dash")return`<div class="hd"><div><h2>Overview</h2><span class="mu">${rows.length} records · ${new Set(rows.map(r=>r.c)).size} employees</span></div>${dateSel(dates)}</div>`+kpis(day,true)+`<div class="g2"><div class="card"><h3>Status split · ${fd(f.date)}</h3>${donut(day)}</div><div class="card"><h3>Daily trend</h3>${trend(dates)}</div></div>`+
   `<div class="card"><h3>Needs attention · ${fd(f.date)}</h3>${table(day.filter(r=>"MS".includes(r.s)).slice(0,15))}<p class="mu">Miss Punch + Short Hours (top 15). Full list: Daily Records.</p></div>`;
  if(tab==="daily"){const list=day.filter(r=>qm(r)&&(!f.st||r.s===f.st));
