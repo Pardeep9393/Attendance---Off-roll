@@ -71,17 +71,27 @@ function parseSheet(ws){for(const k in ws){const c=ws[k];if(k[0]==="!"||!c||c.t!
 function upload(file){if(!file)return;const fr=new FileReader();fr.onload=e=>{try{const wb=XLSX.read(new Uint8Array(e.target.result),{type:"array",codepage:65001});
  let n=[];wb.SheetNames.forEach(sn=>{n=n.concat(parseSheet(wb.Sheets[sn]))});
  if(!n.length)return alert("Is file me valid attendance data nahi mila. Columns chahiye: Emp. Code, Date, Login, Logout (Working Hrs, Attendance optional).");
- rows=n;sv("emz_rows",rows);f.date="";tab="dash";render();alert(n.length+" rows loaded from "+file.name)}catch(x){alert("File error: "+x.message)}};fr.readAsArrayBuffer(file)}
-function login(){try{login2()}catch(e){sess=null;const x=$("#er");if(x)x.textContent="Error: "+e.message}}
-function login2(){const id=$("#u").value.trim(),p=$("#p").value;
- if(id.toLowerCase()===ADMIN.id&&p===ADMIN.pw){sess={role:"admin",id:"admin",name:"Admin"};tab="dash";return render()}
+ rows=n;sv("emz_rows",rows);f.date="";tab="dash";render();saveRows(file.name)}catch(x){alert("File error: "+x.message)}};fr.readAsArrayBuffer(file)}
+const DB="https://attendance-emiza-default-rtdb.firebaseio.com/emiza_att"; /* <-- apna Firebase Realtime Database URL yahan check karein */
+let meta=null,dbErr="";
+const pk=c=>String(c).replace(/[.$#\[\]\/]/g,"_");
+async function sha(t){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode("emz|"+t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}
+async function dbx(path,method,body){const r=await fetch(DB+path+".json",{method:method||"GET",body:body===undefined?undefined:JSON.stringify(body)});if(!r.ok)throw new Error("Server error "+r.status+" (Firebase rules/URL check karein)");return r.json()}
+async function loadRemote(){try{const j=await dbx("/rows");rows=j?(Array.isArray(j)?j:Object.values(j)).filter(Boolean):[];meta=await dbx("/meta");sv("emz_rows",rows);dbErr=""}catch(e){dbErr="Server se connect nahi ho paya: "+e.message}}
+async function saveRows(name){const st=document.createElement("div");st.style.cssText="position:fixed;right:18px;bottom:18px;background:#101a33;color:#fff;padding:12px 16px;border-radius:10px;z-index:9";st.textContent="Server pe save ho raha hai...";document.body.appendChild(st);
+ try{await dbx("/rows","PUT",rows);meta={file:name,count:rows.length,at:new Date().toISOString()};await dbx("/meta","PUT",meta);st.textContent="Saved: "+rows.length+" rows. Ab sabhi devices par dikhega.";render()}catch(e){st.textContent="Save fail: "+e.message}setTimeout(()=>st.remove(),6000)}
+async function pwOk(code,p){const h=await dbx("/pw/"+pk(code));return h?h===await sha(p):p===DEF}
+function login(){const x=$("#er");if(x)x.textContent="Please wait...";login2().catch(e=>{sess=null;const y=$("#er");if(y)y.textContent="Error: "+e.message})}
+async function login2(){const id=$("#u").value.trim(),p=$("#p").value;
+ if(id.toLowerCase()===ADMIN.id&&p===ADMIN.pw){await loadRemote();sess={role:"admin",id:"admin",name:"Admin"};tab="dash";return render()}
+ await loadRemote();
  const e=rows.find(r=>r.c.toLowerCase()===id.toLowerCase());
- if(!e)return $("#er").textContent=rows.length?"Employee ID not found":"No data uploaded yet. Contact admin.";
- if(p!==(pw[e.c]||DEF))return $("#er").textContent="Wrong password";
+ if(!e)return $("#er").textContent=dbErr||(rows.length?"Employee ID not found":"No data uploaded yet. Contact admin.");
+ if(!await pwOk(e.c,p))return $("#er").textContent="Wrong password";
  sess={role:"emp",id:e.c,name:e.n};render()}
-function chpw(){const o=prompt("Current password");if(o===null)return;if(o!==(pw[sess.id]||DEF))return alert("Current password wrong");
- const n=prompt("New password (min 6 chars)");if(!n)return;if(n.length<6)return alert("Too short");pw[sess.id]=n;sv("emz_pw",pw);alert("Password updated")}
-function resetPw(c){if(confirm("Reset "+c+" password to default?")){delete pw[c];sv("emz_pw",pw)}}
+async function chpw(){try{const o=prompt("Current password");if(o===null)return;if(!await pwOk(sess.id,o))return alert("Current password wrong");
+ const n=prompt("New password (min 6 chars)");if(!n)return;if(n.length<6)return alert("Too short");await dbx("/pw/"+pk(sess.id),"PUT",await sha(n));alert("Password updated (sabhi devices par)")}catch(e){alert("Error: "+e.message)}}
+async function resetPw(c){if(confirm("Reset "+c+" password to default?")){try{await dbx("/pw/"+pk(c),"DELETE");alert("Reset ho gaya")}catch(e){alert("Error: "+e.message)}}}
 function exportCsv(list){const t=["Code,Name,Date,In,Out,Hours,Status,Contractor"].concat(list.map(r=>[r.c,r.n,r.d,r.i,r.o,hm(r.h),ST[r.s][0],r.w].map(v=>'"'+String(v).replace(/"/g,'""')+'"').join(",")));
  const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([t.join("\n")],{type:"text/csv"}));a.download="attendance_export.csv";a.click()}
 const badge=s=>`<span class="b" style="--c:${ST[s][1]}">${ST[s][0]}</span>`;
@@ -98,7 +108,7 @@ function table(list){return`<div class="tw"><table><tr><th>Employee</th><th>Shif
 function dateSel(dates){return`<select onchange="f.date=this.value;render()">${dates.map(d=>`<option value="${d}" ${d===f.date?"selected":""}>${fd(d)} ${d.slice(0,4)}</option>`).join("")}</select>`}
 function adminView(){const dates=[...new Set(rows.map(r=>r.d))].sort();if(!f.date||!dates.includes(f.date))f.date=dates[dates.length-1];
  const day=rows.filter(r=>r.d===f.date),q=f.q.toLowerCase(),qm=r=>!q||r.n.toLowerCase().includes(q)||r.c.toLowerCase().includes(q);
- if(tab==="upload"||!rows.length)return`<div class="card"><h3>Upload attendance file</h3><div class="up" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files[0])"><p>Koi bhi Excel ya CSV file (kisi bhi naam se) select karein ya yahan drop karein</p><input type="file" id="fi" onchange="upload(this.files[0]);this.value=''"><p class="mu">${rows.length?rows.length+" rows loaded · "+fd(dates[0])+" to "+fd(dates[dates.length-1]):"Abhi koi data nahi hai"}</p></div><p class="mu">Required columns: Emp. Code, Emp. Name, Date, Login, Logout, Working Hrs, Attendance</p></div>`;
+ if(tab==="upload"||!rows.length)return`<div class="card"><h3>Upload attendance file</h3><div class="up" ondragover="event.preventDefault()" ondrop="event.preventDefault();upload(event.dataTransfer.files[0])"><p>Koi bhi Excel ya CSV file (kisi bhi naam se) select karein ya yahan drop karein</p><input type="file" id="fi" onchange="upload(this.files[0]);this.value=''"><p class="mu">${meta?"Last upload: "+esc(meta.file)+" · "+new Date(meta.at).toLocaleString()+" · ":""}${rows.length?rows.length+" rows loaded · "+fd(dates[0])+" to "+fd(dates[dates.length-1]):"Abhi koi data nahi hai"}</p></div><p class="mu">Required columns: Emp. Code, Emp. Name, Date, Login, Logout, Working Hrs, Attendance</p></div>`;
  if(tab==="dash")return`<div class="hd"><div><h2>Overview</h2><span class="mu">${rows.length} records · ${new Set(rows.map(r=>r.c)).size} employees</span></div>${dateSel(dates)}</div>`+kpis(day,true)+`<div class="g2"><div class="card"><h3>Status split · ${fd(f.date)}</h3>${donut(day)}</div><div class="card"><h3>Daily trend</h3>${trend(dates)}</div></div>`+
   `<div class="card"><h3>Needs attention · ${fd(f.date)}</h3>${table(day.filter(r=>"MS".includes(r.s)).slice(0,15))}<p class="mu">Miss Punch + Short Hours (top 15). Full list: Daily Records.</p></div>`;
  if(tab==="daily"){const list=day.filter(r=>qm(r)&&(!f.st||r.s===f.st));
@@ -115,5 +125,5 @@ function render(keep){const root=$("#root");let pos=null;if(keep&&document.activ
  const ad=sess.role==="admin",nav=ad?[["dash","Dashboard"],["daily","Daily Records"],["sum","Employee Summary"],["upload","Upload Data"]]:[["me","My Attendance"]];
  root.innerHTML=`<div class="app"><aside class="side"><div class="logo"><img src="${LOGO}" alt="Emiza">Emiza</div>${nav.map(n=>`<button class="nav ${tab===n[0]||!ad?"on":""}" onclick="tab='${n[0]}';render()">${n[1]}</button>`).join("")}<div style="flex:1"></div><div class="nm" style="padding:8px"><span class="av">${ini(sess.name)}</span><span>${esc(sess.name)}</span></div><button class="nav" onclick="sess=null;render()">Logout</button></aside><main class="main">${ad?adminView():empView()}</main></div>`;
  if(pos!==null){const i=root.querySelector("input[placeholder]");if(i){i.focus();i.setSelectionRange(pos,pos)}}}
-render();
+render();loadRemote().then(()=>{if(!sess)render()});
 </script></body></html>
